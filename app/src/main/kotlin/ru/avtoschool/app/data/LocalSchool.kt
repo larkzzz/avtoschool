@@ -1,84 +1,96 @@
 package ru.avtoschool.app.data
 
-import android.content.ContentValues
 import android.content.Context
-import android.database.sqlite.SQLiteDatabase
-import android.database.sqlite.SQLiteOpenHelper
 import ru.avtoschool.shared.Catalog
 import ru.avtoschool.shared.SchoolRecord
 import ru.avtoschool.shared.Snapshot
+import java.util.concurrent.Callable
 
-internal class LocalSchool(context: Context) : SQLiteOpenHelper(context, "school.db", null, 1) {
-    override fun onConfigure(db: SQLiteDatabase) {
-        db.setForeignKeyConstraintsEnabled(true)
-    }
+internal class LocalSchool(private val db: SchoolDatabase) {
+    constructor(context: Context) : this(SchoolDatabase.open(context))
 
-    override fun onCreate(db: SQLiteDatabase) {
-        db.execSQL("CREATE TABLE categories(id INTEGER PRIMARY KEY, version INTEGER NOT NULL, code TEXT NOT NULL, title TEXT NOT NULL, hours INTEGER NOT NULL)")
-        db.execSQL("CREATE TABLE instructors(id INTEGER PRIMARY KEY, version INTEGER NOT NULL, name TEXT NOT NULL, phone TEXT NOT NULL, certificate TEXT NOT NULL)")
-        db.execSQL("CREATE TABLE cars(id INTEGER PRIMARY KEY, version INTEGER NOT NULL, model TEXT NOT NULL, plate TEXT NOT NULL, transmission TEXT NOT NULL, category_id INTEGER NOT NULL REFERENCES categories(id))")
-        db.execSQL("CREATE TABLE study_groups(id INTEGER PRIMARY KEY, version INTEGER NOT NULL, title TEXT NOT NULL, category_id INTEGER NOT NULL REFERENCES categories(id), instructor_id INTEGER NOT NULL REFERENCES instructors(id), start_date TEXT NOT NULL, end_date TEXT NOT NULL, capacity INTEGER NOT NULL)")
-        db.execSQL("CREATE TABLE students(id INTEGER PRIMARY KEY, version INTEGER NOT NULL, name TEXT NOT NULL, phone TEXT NOT NULL, group_id INTEGER NOT NULL REFERENCES study_groups(id), status TEXT NOT NULL, enrolled_on TEXT NOT NULL)")
-        db.execSQL("CREATE TABLE lessons(id INTEGER PRIMARY KEY, version INTEGER NOT NULL, student_id INTEGER NOT NULL REFERENCES students(id), instructor_id INTEGER NOT NULL REFERENCES instructors(id), car_id INTEGER NOT NULL REFERENCES cars(id), starts_at TEXT NOT NULL, duration_minutes INTEGER NOT NULL, status TEXT NOT NULL, note TEXT NOT NULL)")
-        db.execSQL("CREATE TABLE snapshot_meta(id INTEGER PRIMARY KEY CHECK (id = 1), captured_at TEXT NOT NULL, source TEXT NOT NULL)")
-        db.execSQL("CREATE INDEX local_cars_category ON cars(category_id)")
-        db.execSQL("CREATE INDEX local_groups_category ON study_groups(category_id)")
-        db.execSQL("CREATE INDEX local_groups_instructor ON study_groups(instructor_id)")
-        db.execSQL("CREATE INDEX local_students_group ON students(group_id)")
-        db.execSQL("CREATE INDEX local_lessons_student ON lessons(student_id)")
-        db.execSQL("CREATE INDEX local_lessons_instructor ON lessons(instructor_id)")
-        db.execSQL("CREATE INDEX local_lessons_car ON lessons(car_id)")
-    }
+    private val dao = db.schoolDao()
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        error("Не указана миграция локальной базы $oldVersion → $newVersion")
-    }
-
-    // Дети удаляются первыми, а вставляются последними. При ошибке остаётся прежняя копия.
     fun replace(snapshot: Snapshot, source: String) {
         require(snapshot.capturedAt.isNotBlank() && snapshot.tables.keys == Catalog.entries.map { it.table }.toSet())
-        val db = writableDatabase
-        db.beginTransaction()
-        try {
-            Catalog.entries.reversed().forEach { db.delete(it.table, null, null) }
-            Catalog.entries.forEach { catalog ->
-                snapshot[catalog].forEach { record ->
-                    require(record.id > 0 && record.version > 0 && record.fields.keys == catalog.columns.toSet())
-                    val values = ContentValues().apply {
-                        put("id", record.id)
-                        put("version", record.version)
-                        catalog.columns.forEach { put(it, record.fields.getValue(it)) }
-                    }
-                    db.insertOrThrow(catalog.table, null, values)
-                }
+        fun rows(catalog: Catalog): List<SchoolRecord> {
+            val columns = catalog.columns.toSet()
+            return snapshot[catalog].onEach { row ->
+                require(row.id > 0 && row.version > 0 && row.fields.keys == columns && columns.all { row.fields[it] != null })
             }
-            db.replaceOrThrow("snapshot_meta", null, ContentValues().apply {
-                put("id", 1)
-                put("captured_at", snapshot.capturedAt)
-                put("source", source)
-            })
-            db.setTransactionSuccessful()
-        } finally {
-            db.endTransaction()
+        }
+
+        // Convert transport fields before changing the database.
+        val categories = rows(Catalog.CATEGORIES).map {
+            CategoryEntity(it.id, it.version, it["code"], it["title"], it["hours"].toInt())
+        }
+        val instructors = rows(Catalog.INSTRUCTORS).map {
+            InstructorEntity(it.id, it.version, it["name"], it["phone"], it["certificate"])
+        }
+        val cars = rows(Catalog.CARS).map {
+            CarEntity(it.id, it.version, it["model"], it["plate"], it["transmission"], it["category_id"].toLong())
+        }
+        val groups = rows(Catalog.GROUPS).map {
+            StudyGroupEntity(it.id, it.version, it["title"], it["category_id"].toLong(), it["instructor_id"].toLong(),
+                it["start_date"], it["end_date"], it["capacity"].toInt())
+        }
+        val students = rows(Catalog.STUDENTS).map {
+            StudentEntity(it.id, it.version, it["name"], it["phone"], it["group_id"].toLong(),
+                it["status"], it["enrolled_on"])
+        }
+        val lessons = rows(Catalog.LESSONS).map {
+            LessonEntity(it.id, it.version, it["student_id"].toLong(), it["instructor_id"].toLong(),
+                it["car_id"].toLong(), it["starts_at"], it["duration_minutes"].toInt(), it["status"], it["note"])
+        }
+
+        // Delete children first and insert them last; on failure the old snapshot stays intact.
+        db.runInTransaction {
+            dao.clearLessons()
+            dao.clearStudents()
+            dao.clearGroups()
+            dao.clearCars()
+            dao.clearInstructors()
+            dao.clearCategories()
+            dao.insertCategories(categories)
+            dao.insertInstructors(instructors)
+            dao.insertCars(cars)
+            dao.insertGroups(groups)
+            dao.insertStudents(students)
+            dao.insertLessons(lessons)
+            dao.upsertMeta(SnapshotMeta(capturedAt = snapshot.capturedAt, source = source))
         }
     }
 
-    fun load(source: String): Snapshot? {
-        val db = readableDatabase
-        val capturedAt = db.rawQuery(
-            "SELECT captured_at FROM snapshot_meta WHERE id = 1 AND source = ?", arrayOf(source)
-        ).use { if (it.moveToFirst()) it.getString(0) else null } ?: return null
-        val tables = Catalog.entries.associate { catalog ->
-            catalog.table to db.query(catalog.table, (listOf("id", "version") + catalog.columns).toTypedArray(),
-                null, null, null, null, "id").use { cursor ->
-                buildList {
-                    while (cursor.moveToNext()) {
-                        add(SchoolRecord(cursor.getLong(0), cursor.getInt(1), catalog.columns.withIndex()
-                            .associate { (index, column) -> column to cursor.getString(index + 2) }))
-                    }
-                }
+    fun load(source: String): Snapshot? = db.runInTransaction(Callable {
+        val meta = dao.meta(source) ?: return@Callable null
+        val tables = mapOf(
+            Catalog.CATEGORIES.table to dao.categories().map {
+                record(it.id, it.version, "code" to it.code, "title" to it.title, "hours" to it.hours)
+            },
+            Catalog.INSTRUCTORS.table to dao.instructors().map {
+                record(it.id, it.version, "name" to it.name, "phone" to it.phone, "certificate" to it.certificate)
+            },
+            Catalog.CARS.table to dao.cars().map {
+                record(it.id, it.version, "model" to it.model, "plate" to it.plate, "transmission" to it.transmission,
+                    "category_id" to it.categoryId)
+            },
+            Catalog.GROUPS.table to dao.groups().map {
+                record(it.id, it.version, "title" to it.title, "category_id" to it.categoryId, "instructor_id" to it.instructorId,
+                    "start_date" to it.startDate, "end_date" to it.endDate, "capacity" to it.capacity)
+            },
+            Catalog.STUDENTS.table to dao.students().map {
+                record(it.id, it.version, "name" to it.name, "phone" to it.phone, "group_id" to it.groupId,
+                    "status" to it.status, "enrolled_on" to it.enrolledOn)
+            },
+            Catalog.LESSONS.table to dao.lessons().map {
+                record(it.id, it.version, "student_id" to it.studentId, "instructor_id" to it.instructorId,
+                    "car_id" to it.carId, "starts_at" to it.startsAt, "duration_minutes" to it.durationMinutes,
+                    "status" to it.status, "note" to it.note)
             }
-        }
-        return Snapshot(capturedAt, tables)
-    }
+        )
+        Snapshot(meta.capturedAt, tables)
+    })
+
+    private fun record(id: Long, version: Int, vararg fields: Pair<String, Any>): SchoolRecord =
+        SchoolRecord(id, version, fields.associate { (name, value) -> name to value.toString() })
 }

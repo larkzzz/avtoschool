@@ -1,0 +1,14 @@
+CREATE TABLE categories(id INTEGER PRIMARY KEY, version INTEGER NOT NULL, code TEXT NOT NULL, title TEXT NOT NULL, hours INTEGER NOT NULL);
+CREATE TABLE instructors(id INTEGER PRIMARY KEY, version INTEGER NOT NULL, name TEXT NOT NULL, phone TEXT NOT NULL, certificate TEXT NOT NULL);
+CREATE TABLE cars(id INTEGER PRIMARY KEY, version INTEGER NOT NULL, model TEXT NOT NULL, plate TEXT NOT NULL, transmission TEXT NOT NULL, category_id INTEGER NOT NULL REFERENCES categories(id));
+CREATE TABLE study_groups(id INTEGER PRIMARY KEY, version INTEGER NOT NULL, title TEXT NOT NULL, category_id INTEGER NOT NULL REFERENCES categories(id), instructor_id INTEGER NOT NULL REFERENCES instructors(id), start_date TEXT NOT NULL, end_date TEXT NOT NULL, capacity INTEGER NOT NULL);
+CREATE TABLE students(id INTEGER PRIMARY KEY, version INTEGER NOT NULL, name TEXT NOT NULL, phone TEXT NOT NULL, group_id INTEGER NOT NULL REFERENCES study_groups(id), status TEXT NOT NULL, enrolled_on TEXT NOT NULL);
+CREATE TABLE lessons(id INTEGER PRIMARY KEY, version INTEGER NOT NULL, student_id INTEGER NOT NULL REFERENCES students(id), instructor_id INTEGER NOT NULL REFERENCES instructors(id), car_id INTEGER NOT NULL REFERENCES cars(id), starts_at TEXT NOT NULL, duration_minutes INTEGER NOT NULL, status TEXT NOT NULL, note TEXT NOT NULL);
+CREATE TABLE snapshot_meta(id INTEGER PRIMARY KEY CHECK (id = 1), captured_at TEXT NOT NULL, source TEXT NOT NULL);
+CREATE INDEX local_cars_category ON cars(category_id);
+CREATE INDEX local_groups_category ON study_groups(category_id);
+CREATE INDEX local_groups_instructor ON study_groups(instructor_id);
+CREATE INDEX local_students_group ON students(group_id);
+CREATE INDEX local_lessons_student ON lessons(student_id);
+CREATE INDEX local_lessons_instructor ON lessons(instructor_id);
+CREATE INDEX local_lessons_car ON lessons(car_id);

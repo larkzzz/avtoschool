@@ -5,9 +5,9 @@
 ![Kotlin](https://img.shields.io/badge/Kotlin-7F52FF?logo=kotlin&logoColor=white)
 ![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-4285F4?logo=jetpackcompose&logoColor=white)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-4169E1?logo=postgresql&logoColor=white)
-![SQLite](https://img.shields.io/badge/SQLite-003B57?logo=sqlite&logoColor=white)
+![Room / SQLite](https://img.shields.io/badge/Room%20%2F%20SQLite-003B57?logo=sqlite&logoColor=white)
 
-**[↓ Скачать APK][apk]** · **[↓ Скачать исходники ZIP][source]** · **[▶ Видеообзор MP4][video]**
+**Версия 1.1.0 с Room** собирается из текущих исходников по инструкции ниже. [APK 1.0.0][apk] и [архив 1.0.0][source] относятся к старому релизу без Room.
 
 ## Что умеет приложение
 
@@ -27,12 +27,14 @@
 | --- | --- |
 | Android | Kotlin, Jetpack Compose, Material 3, ViewModel |
 | Сервер | Kotlin/JVM, HTTP API, JDBC |
-| Хранение | PostgreSQL 16 на сервере · SQLite на устройстве |
+| Хранение | PostgreSQL 16 на сервере · Jetpack Room (SQLite) на устройстве |
 | Сборка и запуск | Gradle Wrapper, Docker Compose |
+
+На Android локальная копия хранится в шести связанных таблицах Room. И демоданные, и снимок с сервера читаются и заменяются через DAO в транзакции. Room хранит данные для просмотра и поиска без сети; пользовательские изменения, как и прежде, принимает сервер.
 
 ## Запуск
 
-Установите [APK][apk] на **Android 8.0 и новее** или откройте корневой `build.gradle.kts` как проект в Android Studio и запустите модуль `app`. Для сборки из исходников нужны Android SDK 37, Build Tools 36.0.0 и JDK 17–25.
+Откройте корневой `build.gradle.kts` как проект в Android Studio и запустите модуль `app` на **Android 8.0 и новее**. Для сборки из исходников нужны Android SDK 37, Build Tools 36.0.0 и JDK 17–25. При обновлении предыдущей версии Room переносит сохранённый снимок в новую схему.
 
 ```powershell
 .\gradlew.bat :app:assembleDebug
@@ -63,10 +65,11 @@ docker compose -f server/compose.yaml up -d --wait
 
 ```powershell
 .\gradlew.bat :app:testDebugUnitTest :app:lintDebug
+.\gradlew.bat :app:connectedDebugAndroidTest
 py tests/api_smoke.py
 ```
 
-Проверка API выполняется на запущенном сервере с **отдельной тестовой БД**: скрипт оставляет созданные тестовые записи. Для отрисовки Compose Preview используйте `.\gradlew.bat :app:updateDebugScreenshotTest`.
+Тесты Room требуют запущенного эмулятора или подключённого Android-устройства. Проверка API выполняется на запущенном сервере с **отдельной тестовой БД**: скрипт оставляет созданные тестовые записи. Для отрисовки Compose Preview используйте `.\gradlew.bat :app:updateDebugScreenshotTest`.
 
 </details>
 
