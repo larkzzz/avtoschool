@@ -6,12 +6,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.google.gson.Gson
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import ru.avtoschool.app.data.LocalSchool
+import ru.avtoschool.app.data.SchoolRepository
 import ru.avtoschool.shared.Catalog
 import ru.avtoschool.shared.Change
 import ru.avtoschool.shared.Snapshot
@@ -29,34 +26,26 @@ internal data class SchoolState(
 )
 
 internal class SchoolViewModel(application: Application) : AndroidViewModel(application) {
-    private val local = LocalSchool(application)
-    private val gson = Gson()
+    private val repository = SchoolRepository(application)
+
     var state by mutableStateOf(SchoolState())
         private set
 
     init {
         launch {
-            val snapshot = withContext(Dispatchers.IO) { local.load() ?: installDemo() }
+            val snapshot = repository.loadOrInstallDemo()
             state = state.copy(snapshot = snapshot, mode = DataState.LOCAL)
         }
     }
 
     fun save(catalog: Catalog, change: Change, success: () -> Unit) = launch {
-        val snapshot = withContext(Dispatchers.IO) { local.save(catalog, change) }
+        val snapshot = repository.save(catalog, change)
         state = state.copy(snapshot = snapshot, message = "Запись сохранена в локальной базе.")
         success()
     }
 
     fun clearNotices() {
         state = state.copy(message = null, error = null)
-    }
-
-    private fun installDemo(): Snapshot {
-        val snapshot = getApplication<Application>().assets.open("demo.json").bufferedReader(Charsets.UTF_8).use {
-            gson.fromJson(it, Snapshot::class.java)
-        }
-        local.replace(snapshot)
-        return checkNotNull(local.load())
     }
 
     private fun launch(work: suspend () -> Unit) {

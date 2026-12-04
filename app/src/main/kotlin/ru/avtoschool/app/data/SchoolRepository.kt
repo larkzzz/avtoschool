@@ -1,6 +1,11 @@
 package ru.avtoschool.app.data
 
 import android.content.Context
+import android.content.res.AssetManager
+import com.google.gson.Gson
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import ru.avtoschool.app.validate
 import ru.avtoschool.shared.Catalog
 import ru.avtoschool.shared.Change
@@ -12,12 +17,37 @@ import java.util.concurrent.Callable
 
 internal class SchoolDataException(message: String) : IllegalArgumentException(message)
 
-internal class LocalSchool(private val db: SchoolDatabase) {
-    constructor(context: Context) : this(SchoolDatabase.open(context))
+/** Единственная точка доступа ViewModel к локальным данным и правилам их изменения. */
+internal class SchoolRepository private constructor(
+    private val db: SchoolDatabase,
+    private val assets: AssetManager?,
+    private val ioDispatcher: CoroutineDispatcher
+) {
+    constructor(context: Context) : this(SchoolDatabase.open(context), context.applicationContext.assets, Dispatchers.IO)
+    constructor(db: SchoolDatabase) : this(db, null, Dispatchers.IO)
 
     private val dao = db.schoolDao()
+    private val gson = Gson()
 
-    fun replace(snapshot: Snapshot) {
+    suspend fun loadOrInstallDemo(): Snapshot = withContext(ioDispatcher) {
+        loadBlocking() ?: run {
+            val input = checkNotNull(assets).open("demo.json")
+            val demo = input.bufferedReader(Charsets.UTF_8).use { gson.fromJson(it, Snapshot::class.java) }
+            replaceBlocking(demo)
+            checkNotNull(loadBlocking())
+        }
+    }
+
+    suspend fun load(): Snapshot? = withContext(ioDispatcher) { loadBlocking() }
+
+    suspend fun replace(snapshot: Snapshot) = withContext(ioDispatcher) { replaceBlocking(snapshot) }
+
+    /** Сохраняет одну запись и возвращает согласованный снимок, прочитанный из Room. */
+    suspend fun save(catalog: Catalog, change: Change): Snapshot = withContext(ioDispatcher) {
+        saveBlocking(catalog, change)
+    }
+
+    private fun replaceBlocking(snapshot: Snapshot) {
         require(snapshot.capturedAt.isNotBlank() && snapshot.tables.keys == Catalog.entries.map { it.table }.toSet())
         fun rows(catalog: Catalog): List<SchoolRecord> {
             val columns = catalog.columns.toSet()
@@ -26,27 +56,12 @@ internal class LocalSchool(private val db: SchoolDatabase) {
             }
         }
 
-        val categories = rows(Catalog.CATEGORIES).map {
-            CategoryEntity(it.id, it.version, it["code"], it["title"], it["hours"].toInt())
-        }
-        val instructors = rows(Catalog.INSTRUCTORS).map {
-            InstructorEntity(it.id, it.version, it["name"], it["phone"], it["certificate"])
-        }
-        val cars = rows(Catalog.CARS).map {
-            CarEntity(it.id, it.version, it["model"], it["plate"], it["transmission"], it["category_id"].toLong())
-        }
-        val groups = rows(Catalog.GROUPS).map {
-            StudyGroupEntity(it.id, it.version, it["title"], it["category_id"].toLong(), it["instructor_id"].toLong(),
-                it["start_date"], it["end_date"], it["capacity"].toInt())
-        }
-        val students = rows(Catalog.STUDENTS).map {
-            StudentEntity(it.id, it.version, it["name"], it["phone"], it["group_id"].toLong(),
-                it["status"], it["enrolled_on"])
-        }
-        val lessons = rows(Catalog.LESSONS).map {
-            LessonEntity(it.id, it.version, it["student_id"].toLong(), it["instructor_id"].toLong(),
-                it["car_id"].toLong(), it["starts_at"], it["duration_minutes"].toInt(), it["status"], it["note"])
-        }
+        val categories = rows(Catalog.CATEGORIES).map { CategoryEntity.fromRecord(it) }
+        val instructors = rows(Catalog.INSTRUCTORS).map { InstructorEntity.fromRecord(it) }
+        val cars = rows(Catalog.CARS).map { CarEntity.fromRecord(it) }
+        val groups = rows(Catalog.GROUPS).map { StudyGroupEntity.fromRecord(it) }
+        val students = rows(Catalog.STUDENTS).map { StudentEntity.fromRecord(it) }
+        val lessons = rows(Catalog.LESSONS).map { LessonEntity.fromRecord(it) }
 
         // Начальное заполнение атомарно: при ошибке старые данные останутся без изменений.
         db.runInTransaction {
@@ -66,13 +81,12 @@ internal class LocalSchool(private val db: SchoolDatabase) {
         }
     }
 
-    fun load(): Snapshot? = db.runInTransaction(Callable {
+    private fun loadBlocking(): Snapshot? = db.runInTransaction(Callable {
         val meta = dao.meta() ?: return@Callable null
         readSnapshot(meta.capturedAt)
     })
 
-    /** Сохраняет одну запись и возвращает согласованный снимок, прочитанный из Room. */
-    fun save(catalog: Catalog, change: Change): Snapshot = db.runInTransaction(Callable {
+    private fun saveBlocking(catalog: Catalog, change: Change): Snapshot = db.runInTransaction(Callable {
         val fields = checkedFields(catalog, change)
         when (catalog) {
             Catalog.GROUPS -> saveGroup(change.id, change.version, fields)
@@ -202,35 +216,15 @@ internal class LocalSchool(private val db: SchoolDatabase) {
 
     private fun readSnapshot(capturedAt: String): Snapshot {
         val tables = mapOf(
-            Catalog.CATEGORIES.table to dao.categories().map {
-                record(it.id, it.version, "code" to it.code, "title" to it.title, "hours" to it.hours)
-            },
-            Catalog.INSTRUCTORS.table to dao.instructors().map {
-                record(it.id, it.version, "name" to it.name, "phone" to it.phone, "certificate" to it.certificate)
-            },
-            Catalog.CARS.table to dao.cars().map {
-                record(it.id, it.version, "model" to it.model, "plate" to it.plate, "transmission" to it.transmission,
-                    "category_id" to it.categoryId)
-            },
-            Catalog.GROUPS.table to dao.groups().map {
-                record(it.id, it.version, "title" to it.title, "category_id" to it.categoryId, "instructor_id" to it.instructorId,
-                    "start_date" to it.startDate, "end_date" to it.endDate, "capacity" to it.capacity)
-            },
-            Catalog.STUDENTS.table to dao.students().map {
-                record(it.id, it.version, "name" to it.name, "phone" to it.phone, "group_id" to it.groupId,
-                    "status" to it.status, "enrolled_on" to it.enrolledOn)
-            },
-            Catalog.LESSONS.table to dao.lessons().map {
-                record(it.id, it.version, "student_id" to it.studentId, "instructor_id" to it.instructorId,
-                    "car_id" to it.carId, "starts_at" to it.startsAt, "duration_minutes" to it.durationMinutes,
-                    "status" to it.status, "note" to it.note)
-            }
+            Catalog.CATEGORIES.table to dao.categories().map { it.toRecord() },
+            Catalog.INSTRUCTORS.table to dao.instructors().map { it.toRecord() },
+            Catalog.CARS.table to dao.cars().map { it.toRecord() },
+            Catalog.GROUPS.table to dao.groups().map { it.toRecord() },
+            Catalog.STUDENTS.table to dao.students().map { it.toRecord() },
+            Catalog.LESSONS.table to dao.lessons().map { it.toRecord() }
         )
         return Snapshot(capturedAt, tables)
     }
-
-    private fun record(id: Long, version: Int, vararg fields: Pair<String, Any>): SchoolRecord =
-        SchoolRecord(id, version, fields.associate { (name, value) -> name to value.toString() })
 
     private fun fail(message: String): Nothing = throw SchoolDataException(message)
 
