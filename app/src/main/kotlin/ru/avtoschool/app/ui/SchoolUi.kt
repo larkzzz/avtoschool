@@ -26,7 +26,6 @@ import ru.avtoschool.app.DataState
 import ru.avtoschool.app.RecordText
 import ru.avtoschool.app.SchoolState
 import ru.avtoschool.app.SchoolViewModel
-import ru.avtoschool.app.data.Connection
 import ru.avtoschool.app.describe
 import ru.avtoschool.app.search
 import ru.avtoschool.shared.Catalog
@@ -62,15 +61,14 @@ internal enum class Page(val title: String, val mark: Mark, val catalog: Catalog
     INSTRUCTORS("Инструкторы", Mark.PERSON, Catalog.INSTRUCTORS),
     CARS("Автопарк", Mark.CAR, Catalog.CARS),
     CATEGORIES("Категории", Mark.CATEGORY, Catalog.CATEGORIES),
-    SETTINGS("Подключение", Mark.SETTINGS)
+    SETTINGS("Хранилище", Mark.SETTINGS)
 }
 
 private val primaryPages = listOf(Page.HOME, Page.STUDENTS, Page.GROUPS, Page.LESSONS)
 
 @Composable
 internal fun SchoolUi(model: SchoolViewModel) {
-    SchoolScreen(model.state, onRefresh = model::refresh, onClear = model::clearNotices,
-        onConnect = model::connect, onDemo = model::demo, onSave = model::save)
+    SchoolScreen(model.state, onClear = model::clearNotices, onSave = model::save)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -78,8 +76,7 @@ internal fun SchoolUi(model: SchoolViewModel) {
 internal fun SchoolScreen(
     state: SchoolState, initialPage: Page = Page.HOME, initialEditor: Boolean = false, initialSearch: String = "",
     formTime: LocalDateTime? = null,
-    onRefresh: () -> Unit = {}, onClear: () -> Unit = {}, onConnect: (Connection, () -> Unit) -> Unit = { _, _ -> },
-    onDemo: (() -> Unit) -> Unit = {}, onSave: (Catalog, Change, () -> Unit) -> Unit = { _, _, _ -> }
+    onClear: () -> Unit = {}, onSave: (Catalog, Change, () -> Unit) -> Unit = { _, _, _ -> }
 ) {
     var page by rememberSaveable { mutableStateOf(initialPage) }
     var previous by rememberSaveable { mutableStateOf(Page.HOME) }
@@ -88,7 +85,6 @@ internal fun SchoolScreen(
     var search by rememberSaveable { mutableStateOf(initialSearch) }
     val catalog = page.catalog
     val snapshot = state.snapshot
-    val online = state.mode == DataState.ONLINE
     fun open(target: Page) {
         if (target != page) {
             previous = if (page in primaryPages) page else Page.HOME
@@ -128,8 +124,7 @@ internal fun SchoolScreen(
                 },
                 actions = {
                     if (!editor && page != Page.SETTINGS) {
-                        if (state.connection != null) ActionIcon(Mark.SYNC, "Обновить", !state.busy, onRefresh)
-                        ActionIcon(Mark.SETTINGS, "Подключение", !state.busy) { open(Page.SETTINGS) }
+                        ActionIcon(Mark.SETTINGS, "О локальном хранилище", !state.busy) { open(Page.SETTINGS) }
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = PageColor)
@@ -156,19 +151,18 @@ internal fun SchoolScreen(
             state.error?.let { Notice(it, true, onClear) }
             state.message?.let { Notice(it, false, onClear) }
             when {
-                page == Page.SETTINGS -> ConnectionForm(state, onConnect, onDemo) { open(previous) }
+                page == Page.SETTINGS -> StorageInfo()
                 snapshot == null -> Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                    Text(if (state.busy) "Загружаем данные…" else "Нет локальной копии. Проверьте подключение в настройках.", color = Muted)
+                    Text(if (state.busy) "Загружаем данные…" else "Не удалось открыть локальную базу данных.", color = Muted)
                 }
                 page == Page.HOME -> Dashboard(snapshot, state.mode) { if (!state.busy) open(it) }
                 catalog != null && editor -> {
                     val record = selectedId?.let { snapshot.find(catalog, it.toString()) }
-                    EditForm(catalog, record, snapshot, state.busy, online, ::back, formTime) { change ->
+                    EditForm(catalog, record, snapshot, state.busy, ::back, formTime) { change ->
                         onSave(catalog, change, ::closeEditor)
                     }
                 }
-                catalog != null -> CatalogPage(catalog, snapshot, search, { search = it }, online, state.busy,
-                    connect = { open(Page.SETTINGS) },
+                catalog != null -> CatalogPage(catalog, snapshot, search, { search = it }, state.busy,
                     add = { editor = true; selectedId = null; onClear() },
                     select = { editor = true; selectedId = it.id; onClear() })
             }
@@ -272,7 +266,7 @@ private fun Hero(mode: DataState) {
             Surface(shape = CircleShape, color = White.copy(alpha = .14f), contentColor = White) {
                 Row(Modifier.padding(horizontal = 11.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                    Box(Modifier.size(7.dp).background(if (mode == DataState.ONLINE) Color(0xFF71EBB6) else Color(0xFFF4CC85), CircleShape))
+                    Box(Modifier.size(7.dp).background(if (mode == DataState.LOCAL) Color(0xFF71EBB6) else Color(0xFFF4CC85), CircleShape))
                     Text(mode.label, style = MaterialTheme.typography.labelMedium)
                 }
             }
@@ -294,8 +288,8 @@ private fun Metric(label: String, count: Int, mark: Mark, modifier: Modifier, ac
 
 @Composable
 private fun CatalogPage(
-    catalog: Catalog, snapshot: Snapshot, query: String, setQuery: (String) -> Unit, online: Boolean, busy: Boolean,
-    connect: () -> Unit, add: () -> Unit, select: (SchoolRecord) -> Unit
+    catalog: Catalog, snapshot: Snapshot, query: String, setQuery: (String) -> Unit, busy: Boolean,
+    add: () -> Unit, select: (SchoolRecord) -> Unit
 ) {
     val records = remember(snapshot, catalog, query) { snapshot.search(catalog, query) }
     val mark = Page.entries.first { it.catalog == catalog }.mark
@@ -310,11 +304,11 @@ private fun CatalogPage(
             Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween) {
                 Text("Всего: ${snapshot[catalog].size}", color = Muted, style = MaterialTheme.typography.titleMedium)
-                if (online) Button(add, enabled = !busy) {
+                Button(add, enabled = !busy) {
                     MarkIcon(Mark.ADD, Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("Добавить")
-                } else TextButton(connect, enabled = !busy) { Text("Подключить сервер") }
+                }
             }
         }
         OutlinedTextField(
@@ -333,7 +327,7 @@ private fun CatalogPage(
             }
         } else LazyColumn(contentPadding = PaddingValues(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
             items(records, key = { it.id }) { record ->
-                val edit = catalog.editable && online && !busy && (catalog != Catalog.LESSONS || record["status"] == "PLANNED")
+                val edit = catalog.editable && !busy && (catalog != Catalog.LESSONS || record["status"] == "PLANNED")
                 RecordCard(snapshot.describe(catalog, record), mark, record["status"], if (edit) ({ select(record) }) else null)
             }
         }

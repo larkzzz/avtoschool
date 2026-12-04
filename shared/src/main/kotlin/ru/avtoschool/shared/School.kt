@@ -23,7 +23,6 @@ data class Snapshot(val capturedAt: String, val tables: Map<String, List<SchoolR
 }
 
 data class Change(val id: Long? = null, val version: Int? = null, val fields: Map<String, String>)
-data class ApiError(val message: String)
 
 val studentStatuses = linkedMapOf("STUDYING" to "Учится", "PAUSED" to "На паузе", "GRADUATED" to "Выпустился")
 val lessonStatuses = linkedMapOf("PLANNED" to "Запланировано", "DONE" to "Проведено", "CANCELED" to "Отменено")

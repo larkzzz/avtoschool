@@ -14,11 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import ru.avtoschool.app.DataState
-import ru.avtoschool.app.SchoolState
-import ru.avtoschool.app.data.Connection
 import ru.avtoschool.app.defaultFields
 import ru.avtoschool.app.referenceLabel
 import ru.avtoschool.app.validate
@@ -51,7 +47,7 @@ private fun fields(catalog: Catalog): List<Field> = when (catalog) {
 
 @Composable
 internal fun EditForm(
-    catalog: Catalog, record: SchoolRecord?, snapshot: Snapshot, busy: Boolean, online: Boolean,
+    catalog: Catalog, record: SchoolRecord?, snapshot: Snapshot, busy: Boolean,
     cancel: () -> Unit, formTime: LocalDateTime? = null, submit: (Change) -> Unit
 ) {
     val definitions = remember(catalog) { fields(catalog) }
@@ -60,14 +56,14 @@ internal fun EditForm(
         mutableStateOf(ArrayList(definitions.map { field ->
             val value = initial[field.key].orEmpty()
             if (field.key == "starts_at") value.replace('T', ' ').removeSuffix(":00").let {
-                // ISO timestamps from the server include seconds; retain HH:mm for the form.
+                // В базе время хранится в ISO-формате; в форме достаточно HH:mm.
                 if (it.length == 13) "$it:00" else it
             } else value
         }))
     }
     val version by rememberSaveable(catalog, record?.id) { mutableStateOf(record?.version) }
     var error by rememberSaveable(catalog, record?.id) { mutableStateOf<String?>(null) }
-    val locked = !online || (catalog == Catalog.LESSONS && record != null && record["status"] != "PLANNED")
+    val locked = catalog == Catalog.LESSONS && record != null && record["status"] != "PLANNED"
     val versionChanged = record != null && record.version != version
     val enabled = !busy && !locked && !versionChanged
 
@@ -148,33 +144,19 @@ private fun ChoiceField(title: String, value: String, options: Map<String, Strin
 }
 
 @Composable
-internal fun ConnectionForm(state: SchoolState, onConnect: (Connection, () -> Unit) -> Unit,
-    onDemo: (() -> Unit) -> Unit, done: () -> Unit) {
-    val fallback = state.connection ?: Connection()
-    var url by rememberSaveable { mutableStateOf(fallback.url) }
-    var key by rememberSaveable { mutableStateOf(fallback.token) }
+internal fun StorageInfo() {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 9.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Surface(color = Soft, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(17.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                Text(state.mode.label, color = Accent, fontWeight = FontWeight.Bold)
-                Text("Для записи подключитесь к серверу автошколы. Без сети остаются доступными просмотр и поиск в локальной копии.",
+            Column(Modifier.padding(17.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Jetpack Room · SQLite", color = Accent, fontWeight = FontWeight.Bold)
+                Text("Все данные хранятся только на этом устройстве. Сеть и сервер не используются.",
                     color = Ink, style = MaterialTheme.typography.bodyMedium)
             }
         }
-        OutlinedTextField(url, { url = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Адрес сервера") },
-            supportingText = { Text("На эмуляторе: http://10.0.2.2:8080") }, singleLine = true, enabled = !state.busy,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), shape = RoundedCornerShape(13.dp))
-        OutlinedTextField(key, { key = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Ключ доступа") },
-            singleLine = true, enabled = !state.busy, visualTransformation = PasswordVisualTransformation(),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), shape = RoundedCornerShape(13.dp))
-        Button(onClick = { onConnect(Connection(url, key), done) }, enabled = !state.busy, modifier = Modifier.fillMaxWidth()) {
-            Text("Подключиться")
-        }
-        if (state.mode != DataState.DEMO) TextButton(onClick = { onDemo(done) }, enabled = !state.busy, modifier = Modifier.fillMaxWidth()) {
-            Text("Вернуться к демонстрационным данным")
-        }
-        Text("Демонстрационные данные вымышлены. Не передавайте реальные данные по HTTP.", color = Muted,
-            style = MaterialTheme.typography.bodySmall)
+        Text("Просмотр, поиск, добавление и редактирование доступны без подключения к интернету. Изменения сохраняются в транзакциях Room и остаются после перезапуска приложения.",
+            color = Ink, style = MaterialTheme.typography.bodyMedium)
+        Text("В базе шесть связанных таблиц: категории, инструкторы, автомобили, группы, ученики и занятия. При первом запуске они заполняются демонстрационными данными.",
+            color = Muted, style = MaterialTheme.typography.bodySmall)
     }
 }

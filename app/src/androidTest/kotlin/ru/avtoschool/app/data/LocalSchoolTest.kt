@@ -8,11 +8,14 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.google.gson.Gson
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import ru.avtoschool.shared.Catalog
+import ru.avtoschool.shared.Change
 import ru.avtoschool.shared.Snapshot
 import java.util.UUID
 
@@ -24,32 +27,84 @@ class LocalSchoolTest {
         Gson().fromJson(it, Snapshot::class.java)
     }
 
-    @Test fun snapshotPersistsAcrossReopenAndIsScopedToItsSource() {
+    @Test fun snapshotPersistsAcrossReopen() {
         withDatabaseName { name ->
             SchoolDatabase.builder(context, name).build().withLocal { local ->
-                assertNull(local.load("demo"))
-                local.replace(demo, "demo")
+                assertNull(local.load())
+                local.replace(demo)
             }
             SchoolDatabase.builder(context, name).build().withLocal { local ->
-                assertEquals(demo, local.load("demo"))
-                assertNull(local.load("server"))
-                local.replace(demo.copy(capturedAt = "new"), "server")
-                assertEquals(demo.copy(capturedAt = "new"), local.load("server"))
-                assertNull(local.load("demo"))
+                assertEquals(demo, local.load())
             }
         }
     }
 
+    @Test fun roomCreatesAndUpdatesRelatedRecords() {
+        inMemory { local ->
+            local.replace(demo)
+            val withGroup = local.save(Catalog.GROUPS, Change(fields = mapOf(
+                "title" to "Б-26/03", "category_id" to "1", "instructor_id" to "2",
+                "start_date" to "2026-12-01", "end_date" to "2027-03-01", "capacity" to "15"
+            )))
+            val group = withGroup[Catalog.GROUPS].single { it["title"] == "Б-26/03" }
+            assertTrue(group.id > demo[Catalog.GROUPS].maxOf { it.id })
+
+            val withStudent = local.save(Catalog.STUDENTS, Change(fields = mapOf(
+                "name" to "Тестовый Ученик", "phone" to "+79990000301", "group_id" to group.id.toString(),
+                "status" to "STUDYING", "enrolled_on" to "2026-12-01"
+            )))
+            val student = withStudent[Catalog.STUDENTS].single { it["phone"] == "+79990000301" }
+            assertEquals(group.id.toString(), student["group_id"])
+
+            val renamed = local.save(Catalog.STUDENTS, Change(student.id, student.version,
+                student.fields + ("name" to "Обновлённый Ученик")))
+            val updated = renamed.find(Catalog.STUDENTS, student.id.toString())
+            assertNotNull(updated)
+            assertEquals(student.version + 1, updated!!.version)
+            assertEquals("Обновлённый Ученик", updated["name"])
+            assertEquals(13, renamed[Catalog.STUDENTS].size)
+        }
+    }
+
+    @Test fun roomRejectsDuplicatePhoneAndLessonConflict() {
+        inMemory { local ->
+            local.replace(demo)
+            val original = demo[Catalog.STUDENTS].first()
+            assertThrows(SchoolDataException::class.java) {
+                local.save(Catalog.STUDENTS, Change(fields = original.fields + ("name" to "Другой Ученик")))
+            }
+            assertThrows(SchoolDataException::class.java) {
+                local.save(Catalog.LESSONS, Change(fields = mapOf(
+                    "student_id" to "1", "instructor_id" to "2", "car_id" to "2",
+                    "starts_at" to "2026-11-24T10:30", "duration_minutes" to "60",
+                    "status" to "PLANNED", "note" to ""
+                )))
+            }
+            assertEquals(demo[Catalog.STUDENTS], local.load()!![Catalog.STUDENTS])
+            assertEquals(demo[Catalog.LESSONS], local.load()!![Catalog.LESSONS])
+        }
+    }
+
+    @Test fun completedLessonCannotBeEdited() {
+        inMemory { local ->
+            local.replace(demo)
+            val lesson = demo[Catalog.LESSONS].first { it["status"] == "DONE" }
+            assertThrows(SchoolDataException::class.java) {
+                local.save(Catalog.LESSONS, Change(lesson.id, lesson.version, lesson.fields + ("note" to "Новая правка")))
+            }
+            assertEquals(lesson, local.load()!!.find(Catalog.LESSONS, lesson.id.toString()))
+        }
+    }
+
     @Test fun missingForeignKeyRollsBackEntireSnapshot() {
-        Room.inMemoryDatabaseBuilder(context, SchoolDatabase::class.java).build().withLocal { local ->
-            local.replace(demo, "demo")
+        inMemory { local ->
+            local.replace(demo)
             val invalidLesson = demo[Catalog.LESSONS].first().let { lesson ->
                 lesson.copy(fields = lesson.fields + ("student_id" to Long.MAX_VALUE.toString()))
             }
             val invalidSnapshot = Snapshot("invalid", demo.tables + (Catalog.LESSONS.table to listOf(invalidLesson)))
-            assertThrows(SQLiteConstraintException::class.java) { local.replace(invalidSnapshot, "server") }
-            assertEquals(demo, local.load("demo"))
-            assertNull(local.load("server"))
+            assertThrows(SQLiteConstraintException::class.java) { local.replace(invalidSnapshot) }
+            assertEquals(demo, local.load())
         }
     }
 
@@ -73,10 +128,13 @@ class LocalSchoolTest {
                 db.version = 1
             }
             SchoolDatabase.builder(context, name).build().withLocal { local ->
-                assertEquals(demo, local.load("server"))
-                assertNull(local.load("demo"))
+                assertEquals(demo, local.load())
             }
         }
+    }
+
+    private fun inMemory(test: (LocalSchool) -> Unit) {
+        Room.inMemoryDatabaseBuilder(context, SchoolDatabase::class.java).build().withLocal(test)
     }
 
     private fun SchoolDatabase.withLocal(test: (LocalSchool) -> Unit) {

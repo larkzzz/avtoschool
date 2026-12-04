@@ -54,7 +54,7 @@ internal data class CarEntity(
     ]
 )
 internal data class StudyGroupEntity(
-    @PrimaryKey val id: Long,
+    @PrimaryKey(autoGenerate = true) val id: Long,
     val version: Int,
     val title: String,
     @ColumnInfo(name = "category_id") val categoryId: Long,
@@ -70,7 +70,7 @@ internal data class StudyGroupEntity(
     indices = [Index("group_id", name = "local_students_group")]
 )
 internal data class StudentEntity(
-    @PrimaryKey val id: Long,
+    @PrimaryKey(autoGenerate = true) val id: Long,
     val version: Int,
     val name: String,
     val phone: String,
@@ -93,7 +93,7 @@ internal data class StudentEntity(
     ]
 )
 internal data class LessonEntity(
-    @PrimaryKey val id: Long,
+    @PrimaryKey(autoGenerate = true) val id: Long,
     val version: Int,
     @ColumnInfo(name = "student_id") val studentId: Long,
     @ColumnInfo(name = "instructor_id") val instructorId: Long,
@@ -116,7 +116,7 @@ internal data class SnapshotMeta(
         CategoryEntity::class, InstructorEntity::class, CarEntity::class, StudyGroupEntity::class,
         StudentEntity::class, LessonEntity::class, SnapshotMeta::class
     ],
-    version = 2
+    version = 3
 )
 internal abstract class SchoolDatabase : RoomDatabase() {
     abstract fun schoolDao(): SchoolDao
@@ -130,6 +130,6 @@ internal abstract class SchoolDatabase : RoomDatabase() {
 
         fun builder(context: Context, name: String): Builder<SchoolDatabase> =
             Room.databaseBuilder(context.applicationContext, SchoolDatabase::class.java, name)
-                .addMigrations(SchoolMigration1To2)
+                .addMigrations(SchoolMigration1To2, SchoolMigration2To3)
     }
 }

@@ -47,12 +47,4 @@ class PresentationTest {
         assertEquals("2026-11-25T09:00", result.fields["starts_at"])
         assertNotNull(validate(Catalog.LESSONS, lesson + ("duration_minutes" to "29")).error)
     }
-
-    @Test fun `settings permit local HTTP and reject embedded credentials or paths`() {
-        val input = ru.avtoschool.app.data.Connection("  http://10.0.2.2:8080/ ", " test-key ")
-        assertEquals("http://10.0.2.2:8080", input.checked().url)
-        assertEquals("test-key", input.checked().token)
-        assertThrows(IllegalArgumentException::class.java) { input.copy(url = "http://user@localhost:8080").checked() }
-        assertThrows(IllegalArgumentException::class.java) { input.copy(url = "http://localhost/api").checked() }
-    }
 }

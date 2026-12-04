@@ -8,17 +8,16 @@ import com.android.tools.screenshot.PreviewTest
 import com.google.gson.Gson
 import ru.avtoschool.app.DataState
 import ru.avtoschool.app.SchoolState
-import ru.avtoschool.app.data.Connection
 import ru.avtoschool.shared.Snapshot
 import java.time.LocalDateTime
 
 @Composable
-private fun Example(page: Page, online: Boolean = false, editor: Boolean = false, query: String = "") {
+private fun Example(page: Page, editor: Boolean = false, query: String = "") {
     val context = LocalContext.current
     val snapshot = remember {
         context.assets.open("demo.json").bufferedReader(Charsets.UTF_8).use { Gson().fromJson(it, Snapshot::class.java) }
     }
-    val state = SchoolState(snapshot, if (online) Connection() else null, if (online) DataState.ONLINE else DataState.DEMO)
+    val state = SchoolState(snapshot = snapshot, mode = DataState.LOCAL)
     SchoolTheme { SchoolScreen(state, page, editor, query, formTime = LocalDateTime.of(2026, 11, 24, 9, 0)) }
 }
 
@@ -35,9 +34,9 @@ fun SearchExample() = Example(Page.STUDENTS, query = "Соловьева")
 @PreviewTest
 @Preview(widthDp = 410, heightDp = 865, showBackground = true, locale = "ru")
 @Composable
-fun StudentFormExample() = Example(Page.STUDENTS, online = true, editor = true)
+fun StudentFormExample() = Example(Page.STUDENTS, editor = true)
 
 @PreviewTest
 @Preview(widthDp = 410, heightDp = 865, showBackground = true, locale = "ru")
 @Composable
-fun ScheduleExample() = Example(Page.LESSONS, online = true)
+fun ScheduleExample() = Example(Page.LESSONS)

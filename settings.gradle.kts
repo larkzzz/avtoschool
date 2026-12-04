@@ -13,4 +13,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "Avtoschool"
-include(":app", ":shared", ":server")
+include(":app", ":shared")
