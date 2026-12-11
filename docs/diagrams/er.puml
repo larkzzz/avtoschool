@@ -1,0 +1,51 @@
+@startuml
+!pragma layout smetana
+skinparam defaultFontName Arial
+skinparam monochrome true
+skinparam shadowing false
+hide circle
+skinparam linetype ortho
+entity "Категории" as Cat {
+  *идентификатор
+  --
+  *код
+  *программа
+}
+entity "Группы" as Grp {
+  *идентификатор
+  --
+  *название
+  *вместимость
+}
+entity "Инструкторы" as Ins {
+  *идентификатор
+  --
+  *ФИО
+  *номер свидетельства
+}
+entity "Автомобили" as Car {
+  *идентификатор
+  --
+  *регистрационный номер
+  *модель
+}
+entity "Ученики" as Stu {
+  *идентификатор
+  --
+  *ФИО
+  *телефон
+}
+entity "Занятия" as Les {
+  *идентификатор
+  --
+  *начало
+  *длительность
+}
+Cat ||--o{ Grp
+Cat ||--o{ Car
+Ins ||--o{ Grp
+Ins ||--o{ Les
+Grp ||--o{ Stu
+Stu ||--o{ Les
+Car ||--o{ Les
+@enduml

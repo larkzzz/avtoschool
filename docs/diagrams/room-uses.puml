@@ -1,0 +1,27 @@
+@startuml
+!pragma layout smetana
+skinparam defaultFontName Arial
+skinparam monochrome true
+skinparam shadowing false
+left to right direction
+actor "Администратор" as A
+rectangle "Мобильное рабочее место автошколы" {
+  usecase "Открыть группу" as G
+  usecase "Зачислить ученика" as S
+  usecase "Назначить занятие" as L
+  usecase "Изменить статус поездки" as U
+  usecase "Найти карточку" as F
+  usecase "Просмотреть справочники" as R
+  usecase "Проверить и сохранить\nкарточку" as Save
+}
+A --> G
+A --> S
+A --> L
+A --> U
+A --> F
+A --> R
+G ..> Save : <<include>>
+S ..> Save : <<include>>
+L ..> Save : <<include>>
+U ..> Save : <<include>>
+@enduml

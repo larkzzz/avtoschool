@@ -1,0 +1,24 @@
+@startuml
+skinparam monochrome true
+skinparam shadowing false
+skinparam defaultFontName Arial
+hide footbox
+participant "Форма" as UI
+participant "SchoolViewModel" as VM
+participant "SchoolRepository" as Repo
+database "Room / SQLite" as DB
+UI -> VM : сохранить карточку
+VM -> Repo : save(catalog, change)
+group Транзакция
+  Repo -> DB : прочитать связанные записи
+  Repo -> Repo : проверить версию и ограничения
+  alt данные допустимы
+    Repo -> DB : записать строку и метку времени
+    Repo -> DB : прочитать обновлённые таблицы
+  else нарушение ограничения
+    Repo -> DB : прервать транзакцию
+  end
+end
+Repo --> VM : снимок или ошибка
+VM --> UI : показать список или причину отказа
+@enduml

@@ -11,6 +11,10 @@ internal object SchoolMigration2To3 : Migration(2, 3) {
     override fun migrate(db: SupportSQLiteDatabase) = recreateTables(db, autoGenerateIds = true)
 }
 
+internal object SchoolMigration3To4 : Migration(3, 4) {
+    override fun migrate(db: SupportSQLiteDatabase) = installGroupCapacityTriggers(db)
+}
+
 /** Пересоздание в порядке зависимостей сохраняет строки и работает при включённых внешних ключах. */
 private fun recreateTables(db: SupportSQLiteDatabase, autoGenerateIds: Boolean) {
     val tables = listOf("categories", "instructors", "cars", "study_groups", "students", "lessons", "snapshot_meta")

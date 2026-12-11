@@ -139,16 +139,53 @@ class SchoolRepositoryTest {
                 db.execSQL("INSERT INTO snapshot_meta VALUES (1, ?, ?)", arrayOf(demo.capturedAt, "server"))
                 db.version = 1
             }
-            SchoolDatabase.builder(context, name).build().withRepository { repository ->
+            val db = SchoolDatabase.builder(context, name).build()
+            db.withRepository { repository ->
                 assertEquals(demo, await { repository.load() })
+                checkCapacityTriggers(db)
             }
         }
+    }
+
+    @Test fun newDatabaseEnforcesCapacityOnDirectWrites() {
+        withDatabaseName { name ->
+            val db = SchoolDatabase.builder(context, name).build()
+            db.withRepository { repository ->
+                await { repository.replace(demo) }
+                checkCapacityTriggers(db)
+            }
+        }
+    }
+
+    private fun checkCapacityTriggers(db: SchoolDatabase) {
+        val sql = db.openHelper.writableDatabase
+        val dao = db.schoolDao()
+        val student = requireNotNull(dao.student(1))
+        val group = student.groupId
+        val occupied = dao.studentsInGroup(group)
+        sql.execSQL("UPDATE study_groups SET capacity = ? WHERE id = ?", arrayOf<Any>(occupied, group))
+        val newcomer = student.copy(id = 0, phone = "+79990000999")
+        assertThrows(SQLiteConstraintException::class.java) { dao.insertStudent(newcomer) }
+        val other = dao.students().first { it.groupId != group }
+        assertThrows(SQLiteConstraintException::class.java) { dao.updateStudent(other.copy(groupId = group)) }
+        assertThrows(SQLiteConstraintException::class.java) {
+            sql.execSQL("UPDATE study_groups SET capacity = ? WHERE id = ?", arrayOf<Any>(occupied - 1, group))
+        }
+        dao.updateStudent(student.copy(name = "Новое имя"))
+        assertEquals("Новое имя", dao.student(student.id)?.name)
+        assertEquals(other.groupId, dao.student(other.id)?.groupId)
+        assertEquals(occupied, dao.group(group)?.capacity)
+        assertEquals(occupied, dao.studentsInGroup(group))
+        sql.execSQL("UPDATE study_groups SET capacity = ? WHERE id = ?", arrayOf<Any>(occupied + 1, group))
+        dao.updateStudent(other.copy(groupId = group))
+        assertEquals(occupied + 1, dao.studentsInGroup(group))
     }
 
     private fun <T> await(block: suspend () -> T): T = runBlocking { block() }
 
     private fun inMemory(test: (SchoolRepository) -> Unit) {
-        Room.inMemoryDatabaseBuilder(context, SchoolDatabase::class.java).build().withRepository(test)
+        Room.inMemoryDatabaseBuilder(context, SchoolDatabase::class.java)
+            .addCallback(SchoolDatabase.capacityTriggerCallback).build().withRepository(test)
     }
 
     private fun SchoolDatabase.withRepository(test: (SchoolRepository) -> Unit) {

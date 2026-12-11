@@ -1,0 +1,48 @@
+@startuml
+!pragma layout smetana
+skinparam defaultFontName Arial
+skinparam monochrome true
+skinparam shadowing false
+hide circle
+hide empty members
+class "Категория" as Category {
+  code: String
+  title: String
+  hours: Int
+}
+class "Инструктор" as Instructor {
+  name: String
+  phone: String
+  certificate: String
+}
+class "Автомобиль" as Car {
+  model: String
+  plate: String
+  transmission: Transmission
+}
+class "Учебная группа" as Group {
+  title: String
+  startDate: LocalDate
+  endDate: LocalDate
+  capacity: Int
+}
+class "Ученик" as Student {
+  name: String
+  phone: String
+  status: StudentStatus
+  enrolledOn: LocalDate
+}
+class "Занятие" as Lesson {
+  startsAt: LocalDateTime
+  durationMinutes: Int
+  status: LessonStatus
+  note: String
+}
+Category "1" -- "0..*" Group : программа
+Category "1" -- "0..*" Car : класс ТС
+Instructor "1" -- "0..*" Group : ответственный
+Group "1" -- "0..*" Student : состав
+Student "1" -- "0..*" Lesson : посещает
+Instructor "1" -- "0..*" Lesson : проводит
+Car "1" -- "0..*" Lesson : используется
+@enduml
